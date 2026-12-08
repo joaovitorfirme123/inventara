@@ -5,6 +5,8 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { PageHeader } from "@/components/page-header";
 import { getDashboardData } from "@/data/dashboard";
+import { getOpenInvestigations } from "@/data/divergence-investigations";
+import { getRecountRows } from "@/data/recount";
 import { getCurrentOrganizationId } from "@/lib/current-organization";
 import type { InventoryPriority } from "@/lib/inventory-priority";
 
@@ -52,6 +54,13 @@ async function DashboardContent({
     organizationId,
     year,
   );
+
+  const [recountRows, openInvestigations] = await Promise.all([
+    getRecountRows(organizationId),
+    getOpenInvestigations(organizationId),
+  ]);
+  const overdueSubgroups = recountRows.filter((row) => row.status === "precisa-contar");
+  const topOverdue = [...overdueSubgroups].sort((a, b) => b.overdueSkus - a.overdueSkus).slice(0, 6);
 
   if (summary.totalSkus === 0) {
     return (
@@ -113,6 +122,60 @@ async function DashboardContent({
             </article>
           )
         ))}
+      </section>
+
+      <section className="dashboard-recommendations panel">
+        <div className="panel-heading">
+          <div><span className="section-kicker">Atenção</span><h2>Subgrupos para recontar</h2></div>
+          <span className="status-pill">{overdueSubgroups.length} de {recountRows.length}</span>
+        </div>
+        {topOverdue.length > 0 ? (
+          <div className="recommendation-grid">
+            {topOverdue.map((row) => (
+              <article className="recommendation-card" key={`${row.section}-${row.group}-${row.subgroup}`}>
+                <div className="recommendation-card-heading">
+                  <div>
+                    <strong><Link className="recommendation-link" href={`/inventarios?q=${encodeURIComponent(`${row.section} ${row.group} ${row.subgroup}`)}`}>{row.subgroup}</Link></strong>
+                    <small>{row.section} / {row.group}</small>
+                  </div>
+                </div>
+                <dl>
+                  <div><dt>Fora do prazo</dt><dd>{numberFormatter.format(row.overdueSkus)} de {numberFormatter.format(row.totalSkus)} itens</dd></div>
+                  <div><dt>Prazo</dt><dd>{row.intervalDays} dias{row.noDateSkus > 0 ? ` · ${numberFormatter.format(row.noDateSkus)} sem data` : ""}</dd></div>
+                </dl>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="dashboard-recommendation-empty"><p>Todos os subgrupos estão em dia com o prazo de recontagem.</p></div>
+        )}
+      </section>
+
+      <section className="dashboard-recommendations panel">
+        <div className="panel-heading">
+          <div><span className="section-kicker">Divergências</span><h2>Investigações pendentes</h2></div>
+          <span className="status-pill">{openInvestigations.total} produtos</span>
+        </div>
+        {openInvestigations.items.length > 0 ? (
+          <div className="recommendation-grid">
+            {openInvestigations.items.map((item) => (
+              <article className="recommendation-card" key={item.productCod}>
+                <div className="recommendation-card-heading">
+                  <div>
+                    <strong><Link className="recommendation-link" href={`/divergencias/produto?${new URLSearchParams({ q: item.productPlu ?? item.productCod, cod: item.productCod }).toString()}`}>{item.description ?? item.productCod}</Link></strong>
+                    <small>{item.productPlu ? `PLU ${item.productPlu}` : `Cód. ${item.productCod}`}</small>
+                  </div>
+                </div>
+                <dl>
+                  <div><dt>Registros no ERP</dt><dd>{item.entries}</dd></div>
+                  <div><dt>Último</dt><dd>{item.createdAt.toLocaleDateString("pt-BR")} · sem motivo confirmado</dd></div>
+                </dl>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="dashboard-recommendation-empty"><p>Nenhuma investigação pendente.</p></div>
+        )}
       </section>
 
       <div className="dashboard-charts">

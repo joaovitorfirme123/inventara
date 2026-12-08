@@ -19,6 +19,7 @@ export default async function DivergenciasPage() {
 <nav className="div-tabs" aria-label="Seções de divergências">
 <Link href="/divergencias" className="div-tab active" aria-current="page">Análise</Link>
 <Link href="/divergencias/historico" className="div-tab">Histórico e comparação</Link>
+<Link href="/divergencias/produto" className="div-tab">Por produto</Link>
 </nav>
       <DivergenciasAnalise />
     </>

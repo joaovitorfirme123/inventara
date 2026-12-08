@@ -1,83 +1,25 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { PageHeader } from "@/components/page-header";
-import {
-  filterInventoryRows,
-  getInventoryRows,
-} from "@/data/inventories";
-import type { InventoryRow, InventorySort } from "@/data/inventories";
-import { getCurrentOrganizationId } from "@/lib/current-organization";
-import { PRIORITIES } from "@/lib/inventory-priority";
-import type { InventoryPriority } from "@/lib/inventory-priority";
-import type { ProductInventoryStatus } from "@/lib/inventory-status";
+import { getDefaultRecountDays, getRecountRows } from "@/data/recount";
+import type { RecountStatus } from "@/data/recount";
+import { resetRecountInterval, updateRecountInterval } from "@/app/inventarios/actions";
+import { requireOrganizationSessionContext } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Inventários" };
 
-type SearchParams = Promise<
-  Record<string, string | string[] | undefined>
->;
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
-  timeZone: "UTC",
-});
-
+const dateFormatter = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" });
 const numberFormatter = new Intl.NumberFormat("pt-BR");
 
-const priorityClasses: Record<InventoryPriority, string> = {
-  Urgente: "urgent",
-  Alta: "high",
-  Média: "medium",
-  Baixa: "low",
-  Atualizado: "updated",
+const statusLabels: Record<RecountStatus, string> = {
+  "em-dia": "Em dia",
+  "precisa-contar": "Precisa contar",
 };
-
-const sortOptions: Array<{ value: InventorySort; label: string }> = [
-  { value: "priority", label: "Prioridade" },
-  { value: "coverage", label: "Menor cobertura" },
-  { value: "pending", label: "Mais pendentes" },
-  { value: "name", label: "Nome" },
-];
 
 function getParam(value: string | string[] | undefined) {
   return typeof value === "string" ? value.trim() : "";
-}
-
-function isPriority(value: string): value is InventoryPriority {
-  return PRIORITIES.some((priority) => priority === value);
-}
-
-function isSort(value: string): value is InventorySort {
-  return sortOptions.some((option) => option.value === value);
-}
-
-function createProductDrilldownHref(
-  row: Pick<InventoryRow, "section" | "group" | "subgroup">,
-  status?: ProductInventoryStatus,
-) {
-  const params = new URLSearchParams({
-    section: row.section,
-    group: row.group,
-    subgroup: row.subgroup,
-  });
-  if (status) params.set("status", status);
-  return `/produtos?${params.toString()}`;
-}
-
-function ProductDrilldownLink({
-  href,
-  label,
-  children,
-}: {
-  href: string;
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <Link className="inventory-drilldown-link" href={href} aria-label={label}>
-      {children}
-    </Link>
-  );
 }
 
 export default async function InventariosPage({
@@ -86,71 +28,82 @@ export default async function InventariosPage({
   searchParams: SearchParams;
 }) {
   const params = await searchParams;
-  const query = getParam(params.q);
+  const query = getParam(params.q).toLowerCase();
   const section = getParam(params.section);
-  const priorityParam = getParam(params.priority);
-  const priority = isPriority(priorityParam) ? priorityParam : undefined;
-  const sortParam = getParam(params.sort);
-  const sort = isSort(sortParam) ? sortParam : "priority";
-  const pendingOnly = getParam(params.pending) === "1";
-  const urgentOnly = getParam(params.urgent) === "1";
-  const year = new Date().getFullYear();
-  const organizationId = await getCurrentOrganizationId();
-  const allRows = await getInventoryRows(organizationId, year, new Date(), sort);
-  const rows = filterInventoryRows(allRows, {
-    section,
-    priority,
-    pendingOnly,
-    urgentOnly,
-    query,
-  });
+  const statusParam = getParam(params.status);
+  const status: RecountStatus | "" =
+    statusParam === "em-dia" || statusParam === "precisa-contar" ? statusParam : "";
+
+  const session = await requireOrganizationSessionContext();
+  const organizationId = session.user.organizationId;
+  const canEdit = session.user.role === "OWNER";
+  const [allRows, defaultDays] = await Promise.all([
+    getRecountRows(organizationId),
+    getDefaultRecountDays(organizationId),
+  ]);
+
+  const rows = allRows.filter(
+    (row) =>
+      (!section || row.section === section) &&
+      (!status || row.status === status) &&
+      (!query || `${row.section} ${row.group} ${row.subgroup}`.toLowerCase().includes(query)),
+  );
   const sectionOptions = [...new Set(allRows.map((row) => row.section))];
   const groupedSections = Map.groupBy(rows, (row) => row.section);
+  const upToDate = rows.filter((row) => row.status === "em-dia").length;
   const totalSkus = rows.reduce((total, row) => total + row.totalSkus, 0);
-  const countedSkus = rows.reduce((total, row) => total + row.countedSkus, 0);
-  const pendingSkus = rows.reduce((total, row) => total + row.pendingSkus, 0);
-  const coverage = totalSkus === 0 ? 0 : (countedSkus / totalSkus) * 100;
+  const withinSkus = rows.reduce((total, row) => total + row.withinSkus, 0);
 
   return (
     <>
       <PageHeader
-        eyebrow={`Ciclo ${year}`}
+        eyebrow="Contagem"
         title="Inventários"
-        description="Priorize contagens por seção, grupo e subgrupo com base em cobertura, volume e antiguidade."
+        description="Status de contagem por subgrupo, calculado a partir da última contagem de cada item. Um subgrupo fica em dia quando todos os itens estão dentro do prazo de recontagem."
       />
 
       <section className="inventory-summary" aria-label="Resumo dos inventários">
         <article>
-          <span>SKUs no recorte</span>
-          <strong>{numberFormatter.format(totalSkus)}</strong>
+          <span>Subgrupos em dia</span>
+          <strong>{numberFormatter.format(upToDate)} de {numberFormatter.format(rows.length)}</strong>
         </article>
         <article>
-          <span>Contados no ano</span>
-          <strong>{numberFormatter.format(countedSkus)}</strong>
+          <span>Precisam contar</span>
+          <strong>{numberFormatter.format(rows.length - upToDate)}</strong>
         </article>
         <article>
-          <span>Pendentes</span>
-          <strong>{numberFormatter.format(pendingSkus)}</strong>
+          <span>Itens dentro do prazo</span>
+          <strong>{numberFormatter.format(withinSkus)} de {numberFormatter.format(totalSkus)}</strong>
         </article>
         <article>
-          <span>Cobertura</span>
-          <strong>{coverage.toFixed(1)}%</strong>
+          <span>Prazo padrão</span>
+          <strong>{defaultDays} dias</strong>
         </article>
       </section>
 
+      {canEdit && (
+        <form action={updateRecountInterval} className="inventory-filters panel">
+          <input name="section" type="hidden" value="" />
+          <input name="group" type="hidden" value="" />
+          <input name="subgroup" type="hidden" value="" />
+          <label>
+            <span>Prazo padrão de recontagem (dias)</span>
+            <input defaultValue={defaultDays} max={3650} min={1} name="days" required type="number" />
+          </label>
+          <div className="inventory-filter-actions">
+            <button type="submit">Salvar prazo padrão</button>
+          </div>
+        </form>
+      )}
+
       <form
         className="inventory-filters panel"
-        key={`${query}:${section}:${priority ?? ""}:${pendingOnly}:${urgentOnly}:${sort}`}
+        key={`${query}:${section}:${status}`}
         method="get"
       >
         <label className="inventory-search">
           <span>Busca</span>
-          <input
-            defaultValue={query}
-            name="q"
-            placeholder="Grupo, subgrupo ou seção..."
-            type="search"
-          />
+          <input defaultValue={getParam(params.q)} name="q" placeholder="Grupo, subgrupo ou seção..." type="search" />
         </label>
         <label>
           <span>Seção</span>
@@ -162,31 +115,12 @@ export default async function InventariosPage({
           </select>
         </label>
         <label>
-          <span>Prioridade</span>
-          <select defaultValue={priority ?? ""} name="priority">
-            <option value="">Todas as prioridades</option>
-            {PRIORITIES.map((option) => (
-              <option key={option}>{option}</option>
-            ))}
+          <span>Status</span>
+          <select defaultValue={status} name="status">
+            <option value="">Todos</option>
+            <option value="precisa-contar">Precisa contar</option>
+            <option value="em-dia">Em dia</option>
           </select>
-        </label>
-        <label>
-          <span>Ordenação</span>
-          <select defaultValue={sort} name="sort">
-            {sortOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="pending-filter">
-          <input defaultChecked={pendingOnly} name="pending" type="checkbox" value="1" />
-          <span>Somente pendentes</span>
-        </label>
-        <label className="pending-filter">
-          <input defaultChecked={urgentOnly} name="urgent" type="checkbox" value="1" />
-          <span>Somente urgentes</span>
         </label>
         <div className="inventory-filter-actions">
           <button type="submit">Aplicar filtros</button>
@@ -209,110 +143,80 @@ export default async function InventariosPage({
               </header>
 
               <div className="inventory-groups">
-                {Array.from(groups, ([groupName, groupRows]) => {
-                  const groupPending = groupRows.reduce(
-                    (total, row) => total + row.pendingSkus,
-                    0,
-                  );
+                {Array.from(groups, ([groupName, groupRows]) => (
+                  <details className="inventory-group" open key={groupName}>
+                    <summary>
+                      <strong>{groupName}</strong>
+                      <small>
+                        {groupRows.length} subgrupos ·{" "}
+                        {groupRows.filter((row) => row.status === "precisa-contar").length} precisam contar
+                      </small>
+                    </summary>
 
-                  return (
-                    <details className="inventory-group" open key={groupName}>
-                      <summary>
-                        <strong>{groupName}</strong>
-                        <small>
-                          {groupRows.length} subgrupos ·{" "}
-                          {numberFormatter.format(groupPending)} pendentes
-                        </small>
-                      </summary>
-
-                      <div className="inventory-table">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th scope="col">Rank</th>
-                              <th scope="col">Subgrupo</th>
-                              <th scope="col">SKUs</th>
-                              <th scope="col">Contados</th>
-                              <th scope="col">Pendentes</th>
-                              <th scope="col">Cobertura</th>
-                              <th scope="col">Sem data</th>
-                              <th scope="col">Período</th>
-                              <th scope="col">Prioridade</th>
+                    <div className="inventory-table">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th scope="col">Subgrupo</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Itens no prazo</th>
+                            <th scope="col">Sem data</th>
+                            <th scope="col">Última contagem</th>
+                            <th scope="col">Mais antiga</th>
+                            <th scope="col">Prazo (dias)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {groupRows.map((row) => (
+                            <tr key={`${row.section}-${row.group}-${row.subgroup}`}>
+                              <td data-label="Subgrupo"><strong>{row.subgroup}</strong></td>
+                              <td data-label="Status">
+                                <span className={`priority-badge ${row.status === "em-dia" ? "updated" : "urgent"}`}>
+                                  {statusLabels[row.status]}
+                                </span>
+                              </td>
+                              <td data-label="Itens no prazo">
+                                <Link
+                                  className="inventory-drilldown-link"
+                                  href={`/produtos?${new URLSearchParams({
+                                    section: row.section,
+                                    group: row.group,
+                                    subgroup: row.subgroup,
+                                  }).toString()}`}
+                                >
+                                  {numberFormatter.format(row.withinSkus)} de {numberFormatter.format(row.totalSkus)}
+                                </Link>
+                              </td>
+                              <td data-label="Sem data">{numberFormatter.format(row.noDateSkus)}</td>
+                              <td data-label="Última contagem">
+                                {row.newestDate ? dateFormatter.format(row.newestDate) : "Sem data"}
+                              </td>
+                              <td data-label="Mais antiga">
+                                {row.oldestDate ? dateFormatter.format(row.oldestDate) : "Sem data"}
+                              </td>
+                              <td data-label="Prazo (dias)">
+                                {canEdit ? (
+                                  <form action={updateRecountInterval} className="inventory-filter-actions">
+                                    <input name="section" type="hidden" value={row.section} />
+                                    <input name="group" type="hidden" value={row.group} />
+                                    <input name="subgroup" type="hidden" value={row.subgroup} />
+                                    <input aria-label={`Prazo de ${row.subgroup}`} defaultValue={row.intervalDays} max={3650} min={1} name="days" required style={{ width: "5rem" }} type="number" />
+                                    <button type="submit">Salvar</button>
+                                    {row.hasOwnInterval && (
+                                      <button formAction={resetRecountInterval} type="submit">Usar padrão</button>
+                                    )}
+                                  </form>
+                                ) : (
+                                  <span>{row.intervalDays}{row.hasOwnInterval ? "" : " (padrão)"}</span>
+                                )}
+                              </td>
                             </tr>
-                          </thead>
-                          <tbody>
-                            {groupRows.map((row) => (
-                              <tr key={`${row.section}-${row.group}-${row.subgroup}`}>
-                                <td data-label="Rank"><span className="rank">#{row.rank}</span></td>
-                                <td data-label="Subgrupo"><strong>{row.subgroup}</strong></td>
-                                <td data-label="SKUs">
-                                  {row.totalSkus > 0 ? (
-                                    <ProductDrilldownLink
-                                      href={createProductDrilldownHref(row)}
-                                      label={`Abrir ${row.totalSkus} produtos de ${row.section}, ${row.group}, ${row.subgroup}`}
-                                    >
-                                      {numberFormatter.format(row.totalSkus)}
-                                    </ProductDrilldownLink>
-                                  ) : numberFormatter.format(row.totalSkus)}
-                                </td>
-                                <td data-label="Contados">
-                                  {row.countedSkus > 0 ? (
-                                    <ProductDrilldownLink
-                                      href={createProductDrilldownHref(row, "contado")}
-                                      label={`Abrir ${row.countedSkus} produtos contados em ${year} de ${row.section}, ${row.group}, ${row.subgroup}`}
-                                    >
-                                      {numberFormatter.format(row.countedSkus)}
-                                    </ProductDrilldownLink>
-                                  ) : numberFormatter.format(row.countedSkus)}
-                                </td>
-                                <td data-label="Pendentes">
-                                  {row.pendingSkus > 0 ? (
-                                    <ProductDrilldownLink
-                                      href={createProductDrilldownHref(row, "pendente")}
-                                      label={`Abrir ${row.pendingSkus} produtos pendentes de ${row.section}, ${row.group}, ${row.subgroup}`}
-                                    >
-                                      {numberFormatter.format(row.pendingSkus)}
-                                    </ProductDrilldownLink>
-                                  ) : numberFormatter.format(row.pendingSkus)}
-                                </td>
-                                <td data-label="Cobertura">
-                                  <div className="coverage-cell">
-                                    <span>{row.countedPercentage.toFixed(1)}%</span>
-                                    <div><i style={{ width: `${row.countedPercentage}%` }} /></div>
-                                  </div>
-                                </td>
-                                <td data-label="Sem data">
-                                  {row.noDateSkus > 0 ? (
-                                    <ProductDrilldownLink
-                                      href={createProductDrilldownHref(row, "sem-data")}
-                                      label={`Abrir ${row.noDateSkus} produtos sem data de ${row.section}, ${row.group}, ${row.subgroup}`}
-                                    >
-                                      {numberFormatter.format(row.noDateSkus)}
-                                    </ProductDrilldownLink>
-                                  ) : numberFormatter.format(row.noDateSkus)}
-                                </td>
-                                <td data-label="Período">
-                                  <span className="date-range">
-                                    {row.oldestDate ? dateFormatter.format(row.oldestDate) : "Sem data"}
-                                    <small>
-                                      até {row.newestDate ? dateFormatter.format(row.newestDate) : "—"}
-                                    </small>
-                                  </span>
-                                </td>
-                                <td data-label="Prioridade">
-                                  <span className={`priority-badge ${priorityClasses[row.priority]}`}>
-                                    {row.priority}
-                                    <small>{row.score.toFixed(1)} pts · {row.priorityRule.name}{row.priorityRule.version ? ` v${row.priorityRule.version}` : ""}</small>
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </details>
-                  );
-                })}
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                ))}
               </div>
             </section>
           );
@@ -322,7 +226,7 @@ export default async function InventariosPage({
           <section className="inventory-empty panel">
             <span>0</span>
             <div>
-              <h2>Nenhum inventário neste recorte</h2>
+              <h2>Nenhum subgrupo neste recorte</h2>
               <p>Limpe ou altere os filtros para visualizar outros subgrupos.</p>
               <div className="empty-actions">
                 {allRows.length === 0 ? (

@@ -37,6 +37,8 @@ model Organization {
   stockHistory StockHistory[]
   inventoryPlans InventoryPlan[]
   inventoryGoals InventoryGoal[]
+  recountSettings RecountSetting[]
+  divergenceInvestigations DivergenceInvestigation[]
   inventoryCoverage InventoryCoverage[]
   notifications Notification[]
   invitations OrganizationInvite[]
@@ -396,4 +398,34 @@ model DivergenceAnalysisMeta {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@map("divergence_analyses_meta")
+}
+
+model RecountSetting {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  section        String       @default("")
+  group          String       @default("")
+  subgroup       String       @default("")
+  intervalDays   Int          @map("interval_days")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, section, group, subgroup])
+  @@map("recount_settings")
+}
+
+model DivergenceInvestigation {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  productCod     String       @map("product_cod")
+  productPlu     String?      @map("product_plu")
+  description    String?
+  checkedInErp   String       @map("checked_in_erp")
+  confirmedReason String?     @map("confirmed_reason")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, productCod, createdAt(sort: Desc)])
+  @@map("divergence_investigations")
 }
