@@ -10,13 +10,9 @@ const navigation = [
   { href: "/", label: "Dashboard", code: "01" },
   { href: "/produtos", label: "Produtos", code: "02" },
   { href: "/inventarios", label: "Inventários", code: "03" },
-  { href: "/planejamento", label: "Planejamento", code: "04" },
-  { href: "/importacoes", label: "Importações", code: "05" },
-  { href: "/estoque", label: "Estoque", code: "06" },
-  { href: "/notificacoes", label: "Notificações", code: "07" },
-  { href: "/relatorios", label: "Relatórios", code: "08" },
-  { href: "/divergencias", label: "Divergências", code: "09" },
-  { href: "/configuracoes", label: "Configurações", code: "10" },
+  { href: "/importacoes", label: "Importações", code: "04" },
+  { href: "/divergencias", label: "Divergências", code: "05" },
+  { href: "/configuracoes", label: "Configurações", code: "06" },
 ];
 
 type AppShellProps = {
