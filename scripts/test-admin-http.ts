@@ -73,10 +73,8 @@ async function testAdminHttp() {
       'href="/produtos?section=Mercearia&amp;group=Alimentos&amp;subgroup=Secos';
     if (
       inventoryPage.status !== 200 ||
-      !inventoryHtml.includes(drilldownPrefix) ||
-      !inventoryHtml.includes(`${drilldownPrefix}&amp;status=pendente`) ||
-      !inventoryHtml.includes(`${drilldownPrefix}&amp;status=contado`) ||
-      !inventoryHtml.includes(`${drilldownPrefix}&amp;status=sem-data`)
+      !inventoryHtml.includes(`${drilldownPrefix}"`) ||
+      inventoryHtml.includes(`${drilldownPrefix}&amp;status=pendente`)
     ) {
       throw new Error("Inventory ranking product drill-down links are incomplete.");
     }
